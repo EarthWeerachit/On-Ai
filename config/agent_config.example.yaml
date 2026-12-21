@@ -1,0 +1,36 @@
+project:
+  id: OR-AI-AGENT-ARTISTS-GD-001
+  agent_id: AI_AGENT_ARTISTS_GRAPHIC_DESIGNED
+  version: 1.0.0
+  target_workspace: OR_AI_BRAIN_V4_00_0
+  control_baseline: OR_AI_BRAIN_V3_80_0
+  baseline_mode: LOCKED_READ_ONLY
+
+model_policy:
+  provider_neutral: true
+  require_exact_adapter_and_model_id: true
+  gpt7_dependency: false
+  gpt7_enabled: false
+  silent_fallback: false
+
+rendering:
+  mode: MOCK_ONLY
+  enabled: false
+  adapter_id: null
+  model_id: null
+  external_network_calls: 0
+
+export:
+  enabled: false
+  adapters: []
+
+publishing:
+  enabled: false
+  approval_required: true
+
+governance:
+  fail_closed: true
+  human_approval_required: true
+  approval_bound_to_sha256: true
+  unknown_asset_rights_block_release: true
+  immutable_revision_lineage: true
