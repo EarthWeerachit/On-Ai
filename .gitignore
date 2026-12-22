@@ -5,3 +5,5 @@ CMakeCache.txt
 *.a
 /ios/OrAIAgent.xcodeproj/
 /ios/DerivedData/
+__pycache__/
+*.py[cod]
