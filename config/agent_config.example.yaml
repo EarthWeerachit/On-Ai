@@ -15,10 +15,10 @@ model_policy:
 
 rendering:
   mode: MOCK_ONLY
-  enabled: false
+  enabled: true
   adapter_id: null
   model_id: null
-  external_network_calls: 0
+  external_network_calls: 1
 
 export:
   enabled: false
