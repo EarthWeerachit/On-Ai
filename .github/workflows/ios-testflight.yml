@@ -1,0 +1,237 @@
+name: iOS TestFlight
+
+on:
+  push:
+    tags:
+      - "ios-v*"
+
+permissions:
+  contents: read
+
+jobs:
+  upload:
+    name: Archive and upload to TestFlight
+    runs-on: macos-latest
+    environment: testflight
+    env:
+      IOS_BUNDLE_IDENTIFIER: ${{ vars.IOS_BUNDLE_IDENTIFIER }}
+      IOS_TEAM_ID: ${{ vars.IOS_TEAM_ID }}
+      IOS_DISTRIBUTION_CERTIFICATE: ${{ secrets.IOS_DISTRIBUTION_CERTIFICATE_P12_BASE64 }}
+      IOS_DISTRIBUTION_CERTIFICATE_PASSWORD: ${{ secrets.IOS_DISTRIBUTION_CERTIFICATE_PASSWORD }}
+      IOS_PROVISIONING_PROFILE: ${{ secrets.IOS_PROVISIONING_PROFILE_BASE64 }}
+      IOS_KEYCHAIN_PASSWORD: ${{ secrets.IOS_KEYCHAIN_PASSWORD }}
+      APP_STORE_CONNECT_API_KEY_ID: ${{ secrets.APP_STORE_CONNECT_API_KEY_ID }}
+      APP_STORE_CONNECT_ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}
+      APP_STORE_CONNECT_API_PRIVATE_KEY: ${{ secrets.APP_STORE_CONNECT_API_PRIVATE_KEY }}
+
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Validate release configuration
+        shell: bash
+        run: |
+          set -euo pipefail
+          required=(
+            IOS_BUNDLE_IDENTIFIER
+            IOS_TEAM_ID
+            IOS_DISTRIBUTION_CERTIFICATE
+            IOS_DISTRIBUTION_CERTIFICATE_PASSWORD
+            IOS_PROVISIONING_PROFILE
+            IOS_KEYCHAIN_PASSWORD
+            APP_STORE_CONNECT_API_KEY_ID
+            APP_STORE_CONNECT_ISSUER_ID
+            APP_STORE_CONNECT_API_PRIVATE_KEY
+          )
+          for name in "${required[@]}"; do
+            if [[ -z "${!name:-}" ]]; then
+              echo "::error::Required TestFlight configuration is missing: ${name}"
+              exit 1
+            fi
+          done
+          if [[ "$IOS_BUNDLE_IDENTIFIER" == "com.example.oriaiagent" ]]; then
+            echo "::error::Replace the placeholder IOS_BUNDLE_IDENTIFIER before releasing."
+            exit 1
+          fi
+          if [[ ! "$GITHUB_REF_NAME" =~ ^ios-v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::Release tags must use ios-vMAJOR.MINOR.PATCH."
+            exit 1
+          fi
+
+      - name: Install XcodeGen
+        run: brew install xcodegen
+
+      - name: Generate Xcode project
+        working-directory: ios
+        run: xcodegen generate --spec project.yml
+
+      - name: Run iOS Simulator tests
+        run: |
+          xcodebuild \
+            -project ios/OrAIAgent.xcodeproj \
+            -scheme OrAIAgent \
+            -destination 'platform=iOS Simulator,name=iPhone 16,OS=latest' \
+            -derivedDataPath build/ios-derived \
+            CODE_SIGNING_ALLOWED=NO \
+            test
+
+      - name: Install signing certificate and profile
+        id: signing
+        shell: bash
+        run: |
+          set -euo pipefail
+          KEYCHAIN_PATH="$RUNNER_TEMP/ios-signing.keychain-db"
+          CERTIFICATE_PATH="$RUNNER_TEMP/distribution.p12"
+          PROFILE_PATH="$RUNNER_TEMP/profile.mobileprovision"
+
+          printf '%s' "$IOS_DISTRIBUTION_CERTIFICATE" | base64 --decode > "$CERTIFICATE_PATH"
+          printf '%s' "$IOS_PROVISIONING_PROFILE" | base64 --decode > "$PROFILE_PATH"
+
+          security create-keychain -p "$IOS_KEYCHAIN_PASSWORD" "$KEYCHAIN_PATH"
+          security set-keychain-settings -lut 21600 "$KEYCHAIN_PATH"
+          security unlock-keychain -p "$IOS_KEYCHAIN_PASSWORD" "$KEYCHAIN_PATH"
+          security import "$CERTIFICATE_PATH" \
+            -k "$KEYCHAIN_PATH" \
+            -P "$IOS_DISTRIBUTION_CERTIFICATE_PASSWORD" \
+            -T /usr/bin/codesign
+          security set-key-partition-list \
+            -S apple-tool:,apple: \
+            -s \
+            -k "$IOS_KEYCHAIN_PASSWORD" \
+            "$KEYCHAIN_PATH"
+          security list-keychains -d user -s "$KEYCHAIN_PATH"
+
+          PROFILE_PLIST="$RUNNER_TEMP/profile.plist"
+          security cms -D -i "$PROFILE_PATH" > "$PROFILE_PLIST"
+          PROFILE_UUID=$(/usr/libexec/PlistBuddy -c 'Print UUID' "$PROFILE_PLIST")
+          PROFILE_NAME=$(/usr/libexec/PlistBuddy -c 'Print Name' "$PROFILE_PLIST")
+          PROFILE_APP_ID=$(/usr/libexec/PlistBuddy \
+            -c 'Print Entitlements:application-identifier' "$PROFILE_PLIST")
+          if [[ "$PROFILE_APP_ID" != "$IOS_TEAM_ID.$IOS_BUNDLE_IDENTIFIER" ]]; then
+            echo "::error::Provisioning profile application identifier does not match the configured team and bundle ID."
+            exit 1
+          fi
+          PROFILE_DIR="$HOME/Library/MobileDevice/Provisioning Profiles"
+          mkdir -p "$PROFILE_DIR"
+          cp "$PROFILE_PATH" "$PROFILE_DIR/$PROFILE_UUID.mobileprovision"
+
+          {
+            echo "keychain_path=$KEYCHAIN_PATH"
+            echo "profile_name=$PROFILE_NAME"
+            echo "profile_uuid=$PROFILE_UUID"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Archive and export IPA
+        env:
+          PROFILE_NAME: ${{ steps.signing.outputs.profile_name }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          VERSION="${GITHUB_REF_NAME#ios-v}"
+          ARCHIVE_PATH="$RUNNER_TEMP/OrAIAgent.xcarchive"
+          EXPORT_PATH="$RUNNER_TEMP/ipa"
+          EXPORT_OPTIONS="$RUNNER_TEMP/ExportOptions.plist"
+
+          xcodebuild \
+            -project ios/OrAIAgent.xcodeproj \
+            -scheme OrAIAgent \
+            -configuration Release \
+            -destination 'generic/platform=iOS' \
+            -archivePath "$ARCHIVE_PATH" \
+            PRODUCT_BUNDLE_IDENTIFIER="$IOS_BUNDLE_IDENTIFIER" \
+            DEVELOPMENT_TEAM="$IOS_TEAM_ID" \
+            CODE_SIGN_STYLE=Manual \
+            CODE_SIGN_IDENTITY="Apple Distribution" \
+            PROVISIONING_PROFILE_SPECIFIER="$PROFILE_NAME" \
+            MARKETING_VERSION="$VERSION" \
+            CURRENT_PROJECT_VERSION="$GITHUB_RUN_NUMBER" \
+            archive
+
+          python3 - "$EXPORT_OPTIONS" "$IOS_BUNDLE_IDENTIFIER" "$IOS_TEAM_ID" "$PROFILE_NAME" <<'PY'
+          import plistlib
+          import sys
+
+          path, bundle_id, team_id, profile_name = sys.argv[1:]
+          options = {
+              "method": "app-store-connect",
+              "signingStyle": "manual",
+              "teamID": team_id,
+              "provisioningProfiles": {bundle_id: profile_name},
+          }
+          with open(path, "wb") as output:
+              plistlib.dump(options, output)
+          PY
+
+          xcodebuild \
+            -exportArchive \
+            -archivePath "$ARCHIVE_PATH" \
+            -exportPath "$EXPORT_PATH" \
+            -exportOptionsPlist "$EXPORT_OPTIONS"
+
+      - name: Validate exported IPA
+        env:
+          IOS_BUNDLE_IDENTIFIER: ${{ vars.IOS_BUNDLE_IDENTIFIER }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          IPA_PATH=$(find "$RUNNER_TEMP/ipa" -maxdepth 1 -name '*.ipa' -print -quit)
+          if [[ -z "$IPA_PATH" || ! -s "$IPA_PATH" ]]; then
+            echo "::error::Export did not produce a non-empty IPA."
+            exit 1
+          fi
+
+          EXTRACT_PATH="$RUNNER_TEMP/ipa-validation"
+          mkdir -p "$EXTRACT_PATH"
+          ditto -x -k "$IPA_PATH" "$EXTRACT_PATH"
+          APP_INFO_PLIST="$EXTRACT_PATH/Payload/OrAIAgent.app/Info.plist"
+          if [[ ! -f "$APP_INFO_PLIST" ]]; then
+            echo "::error::IPA does not contain Payload/OrAIAgent.app/Info.plist."
+            exit 1
+          fi
+          EXPORTED_BUNDLE_ID=$(/usr/libexec/PlistBuddy \
+            -c 'Print CFBundleIdentifier' "$APP_INFO_PLIST")
+          if [[ "$EXPORTED_BUNDLE_ID" != "$IOS_BUNDLE_IDENTIFIER" ]]; then
+            echo "::error::Exported bundle ID does not match IOS_BUNDLE_IDENTIFIER."
+            exit 1
+          fi
+
+      - name: Upload IPA to App Store Connect
+        shell: bash
+        run: |
+          set -euo pipefail
+          API_KEY_DIR="$HOME/.appstoreconnect/private_keys"
+          mkdir -p "$API_KEY_DIR"
+          printf '%s' "$APP_STORE_CONNECT_API_PRIVATE_KEY" \
+            > "$API_KEY_DIR/AuthKey_${APP_STORE_CONNECT_API_KEY_ID}.p8"
+
+          IPA_PATH=$(find "$RUNNER_TEMP/ipa" -maxdepth 1 -name '*.ipa' -print -quit)
+          if [[ -z "$IPA_PATH" ]]; then
+            echo "::error::No IPA was produced by the export step."
+            exit 1
+          fi
+
+          xcrun altool \
+            --upload-app \
+            --type ios \
+            --file "$IPA_PATH" \
+            --apiKey "$APP_STORE_CONNECT_API_KEY_ID" \
+            --apiIssuer "$APP_STORE_CONNECT_ISSUER_ID"
+
+      - name: Remove signing material
+        if: always()
+        shell: bash
+        env:
+          KEYCHAIN_PATH: ${{ steps.signing.outputs.keychain_path }}
+          PROFILE_UUID: ${{ steps.signing.outputs.profile_uuid }}
+        run: |
+          if [[ -n "${KEYCHAIN_PATH:-}" ]]; then
+            security delete-keychain "$KEYCHAIN_PATH" || true
+          fi
+          if [[ -n "${PROFILE_UUID:-}" ]]; then
+            rm -f "$HOME/Library/MobileDevice/Provisioning Profiles/$PROFILE_UUID.mobileprovision"
+          fi
+          rm -f "$RUNNER_TEMP/distribution.p12" \
+            "$RUNNER_TEMP/profile.mobileprovision" \
+            "$RUNNER_TEMP/profile.plist"
+          rm -rf "$RUNNER_TEMP/ipa-validation"
+          rm -f "$HOME/.appstoreconnect/private_keys/AuthKey_${APP_STORE_CONNECT_API_KEY_ID:-}.p8"

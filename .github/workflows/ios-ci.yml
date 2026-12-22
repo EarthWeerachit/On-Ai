@@ -1,0 +1,36 @@
+name: iOS CI
+
+on:
+  push:
+    branches: [main, build/graphic-design-agent]
+  pull_request:
+    branches: [main, build/graphic-design-agent]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  simulator:
+    name: Simulator build and tests
+    runs-on: macos-latest
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Install XcodeGen
+        run: brew install xcodegen
+
+      - name: Generate Xcode project
+        working-directory: ios
+        run: xcodegen generate --spec project.yml
+
+      - name: Build and test on iOS Simulator
+        run: |
+          xcodebuild \
+            -project ios/OrAIAgent.xcodeproj \
+            -scheme OrAIAgent \
+            -destination 'platform=iOS Simulator,name=iPhone 16,OS=latest' \
+            -derivedDataPath build/ios-derived \
+            CODE_SIGNING_ALLOWED=NO \
+            test

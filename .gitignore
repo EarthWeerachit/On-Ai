@@ -3,3 +3,5 @@
 CMakeCache.txt
 *.o
 *.a
+/ios/OrAIAgent.xcodeproj/
+/ios/DerivedData/
