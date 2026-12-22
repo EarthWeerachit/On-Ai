@@ -40,22 +40,28 @@ Objective-C++ bridge. Xcode projects are generated from `ios/project.yml` with
 brew install xcodegen
 cd ios
 xcodegen generate --spec project.yml
-SIMULATOR_ID="$(python3 scripts/select_iphone_simulator.py)"
 xcodebuild \
   -project OrAIAgent.xcodeproj \
   -scheme OrAIAgent \
-  -destination "platform=iOS Simulator,id=$SIMULATOR_ID" \
+  -configuration Debug \
+  -sdk iphoneos \
+  -destination 'generic/platform=iOS' \
   CODE_SIGNING_ALLOWED=NO \
-  test
+  build-for-testing
 ```
 
-`.github/workflows/ios-ci.yml` runs the simulator build and XCTest smoke test on
-pull requests to `main` or `build/graphic-design-agent`, and pushes to those
-branches. `.github/workflows/ios-testflight.yml`
-archives and uploads only for `ios-vMAJOR.MINOR.PATCH` tags and uses the
-`testflight` GitHub Environment. Configure required reviewers on that environment
-in repository settings to make approval mandatory. App Review and production
-release remain manual in App Store Connect.
+`.github/workflows/ios-ci.yml` builds the app and XCTest bundle for generic iOS
+devices on pull requests and pushes to `main` or `build/graphic-design-agent`.
+`.github/workflows/ios-testflight.yml` archives and uploads only for
+`ios-vMAJOR.MINOR.PATCH` tags and uses the `testflight` GitHub Environment.
+Configure required reviewers on that environment in repository settings to
+make approval mandatory. App Review and production release remain manual in App
+Store Connect.
+
+Generic device builds compile the XCTest bundle but do not execute tests on a
+phone. The TestFlight build can be installed on an iPhone 11 Pro when the app
+bundle ID, signing profile, and iOS deployment target are compatible; actual
+device runtime validation must be done on a physical device.
 
 Before creating a release tag, replace the example bundle identifier in
 `ios/project.yml` and configure the `testflight` environment with:
