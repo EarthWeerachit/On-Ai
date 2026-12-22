@@ -40,10 +40,11 @@ Objective-C++ bridge. Xcode projects are generated from `ios/project.yml` with
 brew install xcodegen
 cd ios
 xcodegen generate --spec project.yml
+SIMULATOR_ID="$(python3 scripts/select_iphone_simulator.py)"
 xcodebuild \
   -project OrAIAgent.xcodeproj \
   -scheme OrAIAgent \
-  -destination 'platform=iOS Simulator,name=iPhone 16' \
+  -destination "platform=iOS Simulator,id=$SIMULATOR_ID" \
   CODE_SIGNING_ALLOWED=NO \
   test
 ```
