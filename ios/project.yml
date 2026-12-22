@@ -1,0 +1,56 @@
+name: OrAIAgent
+options:
+  createIntermediateGroups: true
+  deploymentTarget:
+    iOS: "17.0"
+
+settings:
+  base:
+    CLANG_CXX_LANGUAGE_STANDARD: c++20
+    CLANG_CXX_LIBRARY: libc++
+    IPHONEOS_DEPLOYMENT_TARGET: "17.0"
+    SWIFT_VERSION: "5.9"
+
+targets:
+  OrAIAgent:
+    type: application
+    platform: iOS
+    sources:
+      - path: Sources/OrAIAgent
+      - path: ../src/agent.cpp
+      - path: ../src/mock_render_adapter.cpp
+      - path: ../src/policy.cpp
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.example.oriaiagent
+        INFOPLIST_KEY_CFBundleDisplayName: Or AI Agent
+        INFOPLIST_KEY_UILaunchScreen_Generation: YES
+        GENERATE_INFOPLIST_FILE: YES
+        HEADER_SEARCH_PATHS: "$(inherited) $(SRCROOT)/../include"
+        SWIFT_OBJC_BRIDGING_HEADER: Sources/OrAIAgent/OrCreatorBridge.h
+        TARGETED_DEVICE_FAMILY: "1,2"
+
+  OrAIAgentTests:
+    type: bundle.unit-test
+    platform: iOS
+    sources:
+      - path: Tests/OrAIAgentTests
+    dependencies:
+      - target: OrAIAgent
+    settings:
+      base:
+        BUNDLE_LOADER: "$(TEST_HOST)"
+        GENERATE_INFOPLIST_FILE: YES
+        PRODUCT_BUNDLE_IDENTIFIER: com.example.oriaiagent.tests
+        TEST_HOST: "$(BUILT_PRODUCTS_DIR)/OrAIAgent.app/OrAIAgent"
+
+schemes:
+  OrAIAgent:
+    build:
+      targets:
+        OrAIAgent: all
+        OrAIAgentTests: [test]
+    test:
+      config: Debug
+      targets:
+        - OrAIAgentTests
