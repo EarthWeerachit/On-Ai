@@ -78,3 +78,8 @@ already exist for that bundle ID. Store the App Store Connect API private key
 only as a GitHub Environment secret; never commit signing material. The
 `com.example.oriaiagent` bundle ID is a development placeholder and the
 TestFlight workflow rejects it.
+
+`Deployment_config.env.example` is a local metadata template only. Copy it to
+`Deployment_config.env` if needed for local configuration; that real file is
+git-ignored. The GitHub Actions release workflow reads variables and secrets
+from the `testflight` Environment, not from either local file.
